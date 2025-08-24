@@ -1,0 +1,132 @@
+version: '3.8'
+
+services:
+  # Main scanner service
+  scanner:
+    build: .
+    image: domain-radar:latest
+    command: python -m src.main scan --continuous
+    environment:
+      - NAMECHEAP_API_KEY=${NAMECHEAP_API_KEY}
+      - GODADDY_API_KEY=${GODADDY_API_KEY}
+      - GODADDY_SECRET=${GODADDY_SECRET}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - REDIS_URL=redis://redis:6379
+      - POSTGRES_URL=postgresql://domainradar:${DB_PASSWORD}@postgres:5432/domainradar
+    volumes:
+      - ./output:/app/output
+      - ./data:/app/data
+    depends_on:
+      - redis
+      - postgres
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # Monitoring service
+  monitor:
+    build: .
+    image: domain-radar:latest
+    command: python -m src.main monitor
+    environment:
+      - SLACK_WEBHOOK=${SLACK_WEBHOOK}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - REDIS_URL=redis://redis:6379
+      - POSTGRES_URL=postgresql://domainradar:${DB_PASSWORD}@postgres:5432/domainradar
+    ports:
+      - "8080:8080"  # Dashboard
+      - "8000:8000"  # Metrics
+    depends_on:
+      - redis
+      - postgres
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # API service
+  api:
+    build: .
+    image: domain-radar:latest
+    command: python -m src.api.server
+    environment:
+      - API_KEY=${API_KEY}
+      - REDIS_URL=redis://redis:6379
+      - POSTGRES_URL=postgresql://domainradar:${DB_PASSWORD}@postgres:5432/domainradar
+    ports:
+      - "8888:8888"
+    depends_on:
+      - redis
+      - postgres
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # Redis for caching and queues
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # PostgreSQL for persistent storage
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=domainradar
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=domainradar
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # Prometheus for metrics
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - domainradar
+
+volumes:
+  redis-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  domainradar:
+    driver: bridge

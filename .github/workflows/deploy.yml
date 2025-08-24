@@ -1,0 +1,82 @@
+name: Deploy
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v2
+    
+    - name: Log in to Docker Hub
+      uses: docker/login-action@v2
+      with:
+        username: ${{ secrets.DOCKER_USERNAME }}
+        password: ${{ secrets.DOCKER_PASSWORD }}
+    
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v4
+      with:
+        images: ${{ secrets.DOCKER_USERNAME }}/domain-radar
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=semver,pattern={{version}}
+          type=semver,pattern={{major}}.{{minor}}
+    
+    - name: Build and push Docker image
+      uses: docker/build-push-action@v4
+      with:
+        context: .
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+  deploy-monitoring:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Deploy to monitoring server
+      uses: appleboy/ssh-action@v0.1.5
+      with:
+        host: ${{ secrets.MONITORING_HOST }}
+        username: ${{ secrets.MONITORING_USER }}
+        key: ${{ secrets.MONITORING_SSH_KEY }}
+        script: |
+          cd /opt/domain-radar
+          docker-compose pull
+          docker-compose up -d
+          docker-compose ps
+
+  deploy-scanner:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Deploy scanner workers
+      uses: appleboy/ssh-action@v0.1.5
+      with:
+        host: ${{ secrets.SCANNER_HOST }}
+        username: ${{ secrets.SCANNER_USER }}
+        key: ${{ secrets.SCANNER_SSH_KEY }}
+        script: |
+          cd /opt/domain-radar-scanner
+          docker-compose pull scanner
+          docker-compose up -d --scale scanner=3
+          docker-compose ps

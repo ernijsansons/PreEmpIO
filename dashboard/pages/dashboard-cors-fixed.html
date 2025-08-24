@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Domain Radar Dashboard - CORS Fixed Version</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/papaparse@latest/papaparse.min.js"></script>
+    <style>
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 0.5; transform: scale(1); }
+            50% { opacity: 1; transform: scale(1.05); }
+        }
+        
+        .glass-card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            transition: all 0.3s ease;
+        }
+        
+        .crystal-orb {
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            border-radius: 50%;
+            box-shadow: 0 0 30px rgba(59, 130, 246, 0.5);
+        }
+        
+        .gradient-text {
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .animate-pulse-glow {
+            animation: pulse-glow 2s infinite;
+        }
+        
+        .loading-spinner {
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900 text-white">
+    <!-- Header -->
+    <header class="sticky top-0 z-50 w-full border-b border-white/20 backdrop-blur-xl bg-white/10">
+        <div class="container mx-auto px-6 py-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center space-x-4">
+                    <div class="crystal-orb w-12 h-12 flex items-center justify-center animate-pulse-glow">
+                        <i data-lucide="brain" class="w-6 h-6 text-white"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-2xl font-bold gradient-text">Domain Radar</h1>
+                        <p class="text-sm text-gray-400">CORS-Fixed Dashboard</p>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <div id="last-update" class="text-sm text-gray-400"></div>
+                    <div id="connection-status" class="flex items-center space-x-2">
+                        <div class="w-2 h-2 bg-gray-500 rounded-full"></div>
+                        <span class="text-sm">Connecting...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-6 py-8">
+        <!-- Connection Options -->
+        <div id="connection-panel" class="mb-8 glass-card rounded-lg p-6">
+            <h2 class="text-xl font-bold mb-4">📊 Connect to Your Data</h2>
+            
+            <!-- Method 1: Google Sheets with CORS Proxy -->
+            <div class="mb-6">
+                <h3 class="font-semibold mb-2">Option 1: Google Sheets URL (Using CORS Proxy)</h3>
+                <input 
+                    type="text" 
+                    id="sheet-url-input" 
+                    placeholder="Paste your Google Sheets CSV URL..."
+                    value="https://docs.google.com/spreadsheets/d/e/2PACX-1vTniBpISoxCxm7k-Z22TMWG-XRKNahJXGP0WDXrFYno2ABlwXyernWg-ib14qgdyjTKhOk_bT3w9KLH/pub?output=csv"
+                    class="w-full px-4 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder-gray-400 mb-2"
+                />
+                <button 
+                    onclick="connectWithProxy()"
+                    class="px-6 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg font-semibold transition-colors mr-2"
+                >
+                    Connect via Proxy
+                </button>
+                <span class="text-xs text-gray-400">Uses AllOrigins proxy to bypass CORS</span>
+            </div>
+
+            <!-- Method 2: Direct Data Entry -->
+            <div class="mb-4">
+                <h3 class="font-semibold mb-2">Option 2: Paste CSV Data Directly</h3>
+                <textarea 
+                    id="csv-data-input" 
+                    placeholder="Domain,Score,Price,Status,Prediction,Confidence,Category
+quantumai.com,98,250000,HOT,Exponential growth in AI quantum computing,94,AI/ML
+neurallabs.ai,96,180000,HOT,Neural network enterprise adoption,87,AI/ML"
+                    class="w-full px-4 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder-gray-400 h-32 mb-2 font-mono text-sm"
+                ></textarea>
+                <button 
+                    onclick="loadDirectData()"
+                    class="px-6 py-2 bg-green-500 hover:bg-green-600 rounded-lg font-semibold transition-colors"
+                >
+                    Load Direct Data
+                </button>
+            </div>
+
+            <!-- Error Display -->
+            <div id="error-message" class="hidden mt-4 p-4 bg-red-500/20 border border-red-500/50 rounded-lg">
+                <p class="text-red-400 font-semibold">Error:</p>
+                <p id="error-text" class="text-sm"></p>
+            </div>
+        </div>
+
+        <!-- Welcome Section -->
+        <div class="text-center space-y-4 mb-12">
+            <h1 class="text-4xl md:text-6xl font-bold gradient-text">
+                🔮 Crystal Ball Dashboard
+            </h1>
+            <p class="text-xl text-gray-300 max-w-3xl mx-auto">
+                Live domain intelligence - CORS issues fixed!
+            </p>
+        </div>
+
+        <!-- Stats Overview -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-6 mb-12">
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="total-domains" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Total Domains</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="avg-score" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Avg AI Score</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="total-value" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Total Value</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="hot-domains" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Hot Domains</div>
+            </div>
+        </div>
+
+        <!-- Main Dashboard Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <!-- Top Prediction -->
+            <div class="glass-card rounded-lg p-6 md:col-span-2 lg:col-span-2">
+                <div class="flex items-center justify-between mb-6">
+                    <h2 class="text-xl font-bold gradient-text">🔮 Top Prediction</h2>
+                    <span class="text-sm text-gray-400">Highest confidence score</span>
+                </div>
+                <div id="top-prediction" class="space-y-4">
+                    <div class="text-center py-8 text-gray-400">
+                        Connect to data source to see predictions
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Domains List -->
+            <div class="glass-card rounded-lg p-6">
+                <h2 class="text-xl font-bold gradient-text mb-4">🔥 Live Domains</h2>
+                <div id="domains-list" class="space-y-3 max-h-96 overflow-y-auto">
+                    <div class="text-center py-8 text-gray-400">
+                        No data loaded yet
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sample Data Button -->
+        <div class="mt-8 text-center">
+            <button 
+                onclick="loadSampleData()"
+                class="px-6 py-2 bg-purple-500 hover:bg-purple-600 rounded-lg font-semibold transition-colors"
+            >
+                Load Sample Data (For Testing)
+            </button>
+        </div>
+    </main>
+
+    <script>
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            lucide.createIcons();
+        });
+
+        // Connect via CORS Proxy
+        async function connectWithProxy() {
+            const url = document.getElementById('sheet-url-input').value.trim();
+            if (!url) {
+                showError('Please enter a Google Sheets URL');
+                return;
+            }
+
+            updateConnectionStatus('connecting');
+            hideError();
+
+            try {
+                // Use AllOrigins proxy to bypass CORS
+                const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`;
+                
+                const response = await fetch(proxyUrl);
+                const data = await response.json();
+                
+                if (data.status.http_code === 200) {
+                    // Parse CSV data
+                    Papa.parse(data.contents, {
+                        header: true,
+                        complete: function(results) {
+                            updateDashboard(results.data);
+                            updateConnectionStatus('connected');
+                            document.getElementById('connection-panel').classList.add('hidden');
+                        },
+                        error: function(error) {
+                            showError('Failed to parse CSV data: ' + error);
+                            updateConnectionStatus('error');
+                        }
+                    });
+                } else {
+                    showError('Failed to fetch data. Status: ' + data.status.http_code);
+                    updateConnectionStatus('error');
+                }
+            } catch (error) {
+                showError('Connection failed: ' + error.message);
+                updateConnectionStatus('error');
+            }
+        }
+
+        // Load Direct CSV Data
+        function loadDirectData() {
+            const csvData = document.getElementById('csv-data-input').value.trim();
+            if (!csvData) {
+                showError('Please paste CSV data');
+                return;
+            }
+
+            hideError();
+            
+            Papa.parse(csvData, {
+                header: true,
+                complete: function(results) {
+                    updateDashboard(results.data);
+                    updateConnectionStatus('connected');
+                    document.getElementById('connection-panel').classList.add('hidden');
+                },
+                error: function(error) {
+                    showError('Failed to parse CSV data: ' + error);
+                    updateConnectionStatus('error');
+                }
+            });
+        }
+
+        // Load Sample Data
+        function loadSampleData() {
+            const sampleData = [
+                {Domain: 'quantumai.com', Score: '98', Price: '250000', Status: 'HOT', Prediction: 'Exponential growth expected', Confidence: '94', Category: 'AI/ML'},
+                {Domain: 'neurallabs.ai', Score: '96', Price: '180000', Status: 'HOT', Prediction: 'Neural network focus', Confidence: '87', Category: 'AI/ML'},
+                {Domain: 'defiprotocol.io', Score: '93', Price: '150000', Status: 'RISING', Prediction: 'DeFi evolution', Confidence: '82', Category: 'Crypto'},
+                {Domain: 'healthtech.co', Score: '89', Price: '75000', Status: 'EMERGING', Prediction: 'Digital health transformation', Confidence: '78', Category: 'Health'},
+                {Domain: 'metaverse.tech', Score: '86', Price: '95000', Status: 'RISING', Prediction: 'VR/AR convergence', Confidence: '75', Category: 'Tech'}
+            ];
+            
+            updateDashboard(sampleData);
+            updateConnectionStatus('connected');
+            document.getElementById('connection-panel').classList.add('hidden');
+        }
+
+        // Update Dashboard
+        function updateDashboard(data) {
+            // Filter out empty rows
+            data = data.filter(row => row.Domain && row.Domain.trim() !== '');
+            
+            if (data.length === 0) {
+                showError('No valid data found in the source');
+                return;
+            }
+            
+            // Update stats
+            updateStats(data);
+            
+            // Update top prediction
+            updateTopPrediction(data);
+            
+            // Update domains list
+            updateDomainsList(data);
+            
+            // Update last update time
+            document.getElementById('last-update').textContent = 
+                `Last updated: ${new Date().toLocaleTimeString()}`;
+        }
+
+        // Update Statistics
+        function updateStats(data) {
+            const totalDomains = data.length;
+            const avgScore = data.reduce((sum, row) => sum + (parseFloat(row.Score) || 0), 0) / totalDomains;
+            const totalValue = data.reduce((sum, row) => sum + (parseFloat(row.Price) || 0), 0);
+            const hotDomains = data.filter(row => row.Status === 'HOT').length;
+            
+            document.getElementById('total-domains').textContent = totalDomains;
+            document.getElementById('avg-score').textContent = avgScore.toFixed(1);
+            document.getElementById('total-value').textContent = '$' + (totalValue / 1000).toFixed(0) + 'K';
+            document.getElementById('hot-domains').textContent = hotDomains;
+        }
+
+        // Update Top Prediction
+        function updateTopPrediction(data) {
+            const topDomain = data.reduce((best, current) => {
+                const currentConfidence = parseFloat(current.Confidence) || 0;
+                const bestConfidence = parseFloat(best.Confidence) || 0;
+                return currentConfidence > bestConfidence ? current : best;
+            }, data[0]);
+            
+            if (topDomain) {
+                document.getElementById('top-prediction').innerHTML = `
+                    <div class="bg-gradient-to-r from-blue-500/20 to-purple-500/20 rounded-lg p-4">
+                        <h3 class="font-semibold mb-2 text-xl">${topDomain.Domain}</h3>
+                        <p class="text-sm text-gray-300 mb-3">${topDomain.Prediction || 'High growth potential'}</p>
+                        <div class="grid grid-cols-3 gap-4">
+                            <div>
+                                <div class="text-sm text-gray-400">AI Score</div>
+                                <div class="text-2xl font-bold text-blue-400">${topDomain.Score || '-'}</div>
+                            </div>
+                            <div>
+                                <div class="text-sm text-gray-400">Confidence</div>
+                                <div class="text-2xl font-bold text-green-400">${topDomain.Confidence || '-'}%</div>
+                            </div>
+                            <div>
+                                <div class="text-sm text-gray-400">Est. Value</div>
+                                <div class="text-2xl font-bold text-purple-400">$${(parseFloat(topDomain.Price) / 1000).toFixed(0)}K</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        // Update Domains List
+        function updateDomainsList(data) {
+            const sortedData = [...data].sort((a, b) => (parseFloat(b.Score) || 0) - (parseFloat(a.Score) || 0));
+            const topDomains = sortedData.slice(0, 10);
+            
+            const html = topDomains.map(domain => {
+                const statusColor = {
+                    'HOT': 'bg-red-500/20 text-red-400',
+                    'RISING': 'bg-orange-500/20 text-orange-400',
+                    'EMERGING': 'bg-yellow-500/20 text-yellow-400'
+                }[domain.Status] || 'bg-gray-500/20 text-gray-400';
+                
+                return `
+                    <div class="bg-white/5 rounded-lg p-3 hover:bg-white/10 transition-colors cursor-pointer">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="font-medium">${domain.Domain}</span>
+                            <span class="text-xs ${statusColor} px-2 py-1 rounded">${domain.Status || 'NEW'}</span>
+                        </div>
+                        <div class="text-xs text-gray-400">
+                            Score: ${domain.Score || '-'} • $${(parseFloat(domain.Price) / 1000).toFixed(0)}K
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            document.getElementById('domains-list').innerHTML = html;
+        }
+
+        // Connection Status
+        function updateConnectionStatus(status) {
+            const statusEl = document.getElementById('connection-status');
+            const statusMap = {
+                'connecting': {
+                    html: '<div class="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div><span class="text-sm">Connecting...</span>',
+                },
+                'connected': {
+                    html: '<div class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div><span class="text-sm">Connected</span>',
+                },
+                'error': {
+                    html: '<div class="w-2 h-2 bg-red-500 rounded-full"></div><span class="text-sm">Error</span>',
+                },
+                'disconnected': {
+                    html: '<div class="w-2 h-2 bg-gray-500 rounded-full"></div><span class="text-sm">Disconnected</span>',
+                }
+            };
+            
+            statusEl.innerHTML = statusMap[status].html;
+        }
+
+        // Error Handling
+        function showError(message) {
+            document.getElementById('error-message').classList.remove('hidden');
+            document.getElementById('error-text').textContent = message;
+        }
+
+        function hideError() {
+            document.getElementById('error-message').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>

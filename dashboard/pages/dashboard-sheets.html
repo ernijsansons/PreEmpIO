@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Domain Radar Dashboard - Live Data from Google Sheets</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/papaparse@latest/papaparse.min.js"></script>
+    <style>
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 0.5; transform: scale(1); }
+            50% { opacity: 1; transform: scale(1.05); }
+        }
+        
+        .glass-card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            transition: all 0.3s ease;
+        }
+        
+        .crystal-orb {
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            border-radius: 50%;
+            box-shadow: 0 0 30px rgba(59, 130, 246, 0.5);
+        }
+        
+        .gradient-text {
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+        
+        .animate-pulse-glow {
+            animation: pulse-glow 2s infinite;
+        }
+        
+        .loading-spinner {
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-900 text-white">
+    <!-- Header -->
+    <header class="sticky top-0 z-50 w-full border-b border-white/20 backdrop-blur-xl bg-white/10">
+        <div class="container mx-auto px-6 py-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center space-x-4">
+                    <div class="crystal-orb w-12 h-12 flex items-center justify-center animate-pulse-glow">
+                        <i data-lucide="brain" class="w-6 h-6 text-white"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-2xl font-bold gradient-text">Domain Radar</h1>
+                        <p class="text-sm text-gray-400">Live Data Dashboard</p>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <div id="last-update" class="text-sm text-gray-400"></div>
+                    <div id="connection-status" class="flex items-center space-x-2">
+                        <div class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                        <span class="text-sm">Connected</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-6 py-8">
+        <!-- Google Sheets Setup Instructions -->
+        <div id="setup-instructions" class="hidden mb-8 glass-card rounded-lg p-6">
+            <h2 class="text-xl font-bold mb-4">📊 Setup Google Sheets Integration</h2>
+            <ol class="list-decimal list-inside space-y-2 text-sm">
+                <li>Create a new Google Sheet with these columns: Domain, Score, Price, Status, Prediction, Confidence, Category</li>
+                <li>Add your domain data to the sheet</li>
+                <li>Go to File → Share → Publish to web</li>
+                <li>Select "Comma-separated values (.csv)" format</li>
+                <li>Copy the published URL and paste it below</li>
+            </ol>
+            <div class="mt-4">
+                <input 
+                    type="text" 
+                    id="sheet-url-input" 
+                    placeholder="Paste your published Google Sheet CSV URL here..."
+                    class="w-full px-4 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder-gray-400"
+                />
+                <button 
+                    onclick="saveSheetUrl()"
+                    class="mt-2 px-6 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg font-semibold transition-colors"
+                >
+                    Connect Sheet
+                </button>
+            </div>
+        </div>
+
+        <!-- Welcome Section -->
+        <div class="text-center space-y-4 mb-12">
+            <h1 class="text-4xl md:text-6xl font-bold gradient-text">
+                🔮 Crystal Ball Dashboard
+            </h1>
+            <p class="text-xl text-gray-300 max-w-3xl mx-auto">
+                Live domain intelligence powered by your Google Sheets data
+            </p>
+        </div>
+
+        <!-- Stats Overview -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-6 mb-12">
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="total-domains" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Total Domains</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="avg-score" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Avg AI Score</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="total-value" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Total Value</div>
+            </div>
+            <div class="glass-card rounded-lg p-6 text-center">
+                <div id="hot-domains" class="text-3xl font-bold gradient-text">-</div>
+                <div class="text-sm text-gray-400 mt-2">Hot Domains</div>
+            </div>
+        </div>
+
+        <!-- Main Dashboard Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <!-- Top Prediction -->
+            <div class="glass-card rounded-lg p-6 md:col-span-2 lg:col-span-2">
+                <div class="flex items-center justify-between mb-6">
+                    <h2 class="text-xl font-bold gradient-text">🔮 Top Prediction</h2>
+                    <span class="text-sm text-gray-400">Highest confidence score</span>
+                </div>
+                <div id="top-prediction" class="space-y-4">
+                    <div class="flex items-center justify-center py-8">
+                        <div class="loading-spinner"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Domains List -->
+            <div class="glass-card rounded-lg p-6">
+                <h2 class="text-xl font-bold gradient-text mb-4">🔥 Live Domains</h2>
+                <div id="domains-list" class="space-y-3 max-h-96 overflow-y-auto">
+                    <div class="flex items-center justify-center py-8">
+                        <div class="loading-spinner"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Category Breakdown -->
+            <div class="glass-card rounded-lg p-6">
+                <h2 class="text-xl font-bold gradient-text mb-4">📊 Categories</h2>
+                <div id="category-breakdown" class="space-y-3">
+                    <div class="flex items-center justify-center py-8">
+                        <div class="loading-spinner"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Status Overview -->
+            <div class="glass-card rounded-lg p-6">
+                <h2 class="text-xl font-bold gradient-text mb-4">📈 Status Overview</h2>
+                <div id="status-overview" class="space-y-3">
+                    <div class="flex items-center justify-center py-8">
+                        <div class="loading-spinner"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Recent Changes -->
+            <div class="glass-card rounded-lg p-6">
+                <h2 class="text-xl font-bold gradient-text mb-4">🔄 Recent Updates</h2>
+                <div id="recent-changes" class="space-y-3">
+                    <div class="text-sm text-gray-400 text-center py-4">
+                        Updates will appear here when data changes
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <footer class="mt-16 py-8 text-center text-sm text-gray-400">
+            <div class="flex items-center justify-center space-x-2 mb-4">
+                <span>✨ Powered by Google Sheets • Auto-updates every 60 seconds ✨</span>
+            </div>
+        </footer>
+    </main>
+
+    <script>
+        // Configuration
+        let SHEET_URL = localStorage.getItem('domainRadarSheetUrl') || '';
+        let lastData = null;
+        let updateInterval = null;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            lucide.createIcons();
+            
+            if (!SHEET_URL) {
+                document.getElementById('setup-instructions').classList.remove('hidden');
+            } else {
+                startDataUpdates();
+            }
+        });
+
+        // Save Sheet URL
+        function saveSheetUrl() {
+            const input = document.getElementById('sheet-url-input');
+            const url = input.value.trim();
+            
+            if (url && url.includes('docs.google.com')) {
+                SHEET_URL = url;
+                localStorage.setItem('domainRadarSheetUrl', url);
+                document.getElementById('setup-instructions').classList.add('hidden');
+                startDataUpdates();
+            } else {
+                alert('Please enter a valid Google Sheets published URL');
+            }
+        }
+
+        // Start automatic updates
+        function startDataUpdates() {
+            fetchSheetData(); // Initial fetch
+            updateInterval = setInterval(fetchSheetData, 60000); // Update every 60 seconds
+        }
+
+        // Fetch data from Google Sheets
+        async function fetchSheetData() {
+            try {
+                const response = await fetch(SHEET_URL);
+                const csvText = await response.text();
+                
+                Papa.parse(csvText, {
+                    header: true,
+                    complete: function(results) {
+                        updateDashboard(results.data);
+                        updateConnectionStatus(true);
+                    },
+                    error: function() {
+                        updateConnectionStatus(false);
+                    }
+                });
+            } catch (error) {
+                console.error('Error fetching sheet data:', error);
+                updateConnectionStatus(false);
+            }
+        }
+
+        // Update dashboard with new data
+        function updateDashboard(data) {
+            // Filter out empty rows
+            data = data.filter(row => row.Domain && row.Domain.trim() !== '');
+            
+            // Update stats
+            updateStats(data);
+            
+            // Update top prediction
+            updateTopPrediction(data);
+            
+            // Update domains list
+            updateDomainsList(data);
+            
+            // Update category breakdown
+            updateCategoryBreakdown(data);
+            
+            // Update status overview
+            updateStatusOverview(data);
+            
+            // Check for changes
+            checkForChanges(data);
+            
+            // Update last update time
+            document.getElementById('last-update').textContent = 
+                `Last updated: ${new Date().toLocaleTimeString()}`;
+            
+            lastData = data;
+        }
+
+        // Update statistics
+        function updateStats(data) {
+            const totalDomains = data.length;
+            const avgScore = data.reduce((sum, row) => sum + (parseFloat(row.Score) || 0), 0) / totalDomains;
+            const totalValue = data.reduce((sum, row) => sum + (parseFloat(row.Price) || 0), 0);
+            const hotDomains = data.filter(row => row.Status === 'HOT').length;
+            
+            document.getElementById('total-domains').textContent = totalDomains;
+            document.getElementById('avg-score').textContent = avgScore.toFixed(1);
+            document.getElementById('total-value').textContent = '$' + (totalValue / 1000).toFixed(0) + 'K';
+            document.getElementById('hot-domains').textContent = hotDomains;
+        }
+
+        // Update top prediction
+        function updateTopPrediction(data) {
+            const topDomain = data.reduce((best, current) => {
+                const currentConfidence = parseFloat(current.Confidence) || 0;
+                const bestConfidence = parseFloat(best.Confidence) || 0;
+                return currentConfidence > bestConfidence ? current : best;
+            }, data[0]);
+            
+            if (topDomain) {
+                document.getElementById('top-prediction').innerHTML = `
+                    <div class="bg-gradient-to-r from-blue-500/20 to-purple-500/20 rounded-lg p-4">
+                        <h3 class="font-semibold mb-2 text-xl">${topDomain.Domain}</h3>
+                        <p class="text-sm text-gray-300 mb-3">${topDomain.Prediction || 'High growth potential'}</p>
+                        <div class="grid grid-cols-3 gap-4">
+                            <div>
+                                <div class="text-sm text-gray-400">AI Score</div>
+                                <div class="text-2xl font-bold text-blue-400">${topDomain.Score || '-'}</div>
+                            </div>
+                            <div>
+                                <div class="text-sm text-gray-400">Confidence</div>
+                                <div class="text-2xl font-bold text-green-400">${topDomain.Confidence || '-'}%</div>
+                            </div>
+                            <div>
+                                <div class="text-sm text-gray-400">Est. Value</div>
+                                <div class="text-2xl font-bold text-purple-400">$${(parseFloat(topDomain.Price) / 1000).toFixed(0)}K</div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        // Update domains list
+        function updateDomainsList(data) {
+            const sortedData = [...data].sort((a, b) => (parseFloat(b.Score) || 0) - (parseFloat(a.Score) || 0));
+            const topDomains = sortedData.slice(0, 10);
+            
+            const html = topDomains.map(domain => {
+                const statusColor = {
+                    'HOT': 'bg-red-500/20 text-red-400',
+                    'RISING': 'bg-orange-500/20 text-orange-400',
+                    'EMERGING': 'bg-yellow-500/20 text-yellow-400'
+                }[domain.Status] || 'bg-gray-500/20 text-gray-400';
+                
+                return `
+                    <div class="bg-white/5 rounded-lg p-3 hover:bg-white/10 transition-colors cursor-pointer">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="font-medium">${domain.Domain}</span>
+                            <span class="text-xs ${statusColor} px-2 py-1 rounded">${domain.Status || 'NEW'}</span>
+                        </div>
+                        <div class="text-xs text-gray-400">
+                            Score: ${domain.Score || '-'} • $${(parseFloat(domain.Price) / 1000).toFixed(0)}K
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            document.getElementById('domains-list').innerHTML = html;
+        }
+
+        // Update category breakdown
+        function updateCategoryBreakdown(data) {
+            const categories = {};
+            data.forEach(row => {
+                const category = row.Category || 'Other';
+                categories[category] = (categories[category] || 0) + 1;
+            });
+            
+            const html = Object.entries(categories)
+                .sort((a, b) => b[1] - a[1])
+                .map(([category, count]) => `
+                    <div class="flex justify-between items-center">
+                        <span class="text-sm">${category}</span>
+                        <span class="text-sm font-bold text-blue-400">${count}</span>
+                    </div>
+                `).join('');
+            
+            document.getElementById('category-breakdown').innerHTML = html;
+        }
+
+        // Update status overview
+        function updateStatusOverview(data) {
+            const statuses = {};
+            data.forEach(row => {
+                const status = row.Status || 'NEW';
+                statuses[status] = (statuses[status] || 0) + 1;
+            });
+            
+            const html = Object.entries(statuses)
+                .map(([status, count]) => {
+                    const color = {
+                        'HOT': 'text-red-400',
+                        'RISING': 'text-orange-400',
+                        'EMERGING': 'text-yellow-400'
+                    }[status] || 'text-gray-400';
+                    
+                    return `
+                        <div class="flex justify-between items-center">
+                            <span class="text-sm">${status}</span>
+                            <span class="text-sm font-bold ${color}">${count}</span>
+                        </div>
+                    `;
+                }).join('');
+            
+            document.getElementById('status-overview').innerHTML = html;
+        }
+
+        // Check for changes
+        function checkForChanges(data) {
+            if (!lastData) return;
+            
+            const changes = [];
+            
+            // Check for new domains
+            data.forEach(row => {
+                const oldRow = lastData.find(old => old.Domain === row.Domain);
+                if (!oldRow) {
+                    changes.push(`New domain: ${row.Domain}`);
+                } else {
+                    // Check for status changes
+                    if (oldRow.Status !== row.Status) {
+                        changes.push(`${row.Domain} changed to ${row.Status}`);
+                    }
+                    // Check for significant price changes
+                    const oldPrice = parseFloat(oldRow.Price) || 0;
+                    const newPrice = parseFloat(row.Price) || 0;
+                    if (Math.abs(oldPrice - newPrice) > oldPrice * 0.1) {
+                        changes.push(`${row.Domain} price changed to $${(newPrice/1000).toFixed(0)}K`);
+                    }
+                }
+            });
+            
+            if (changes.length > 0) {
+                const changesHtml = changes.slice(0, 5).map(change => 
+                    `<div class="text-sm text-gray-300">• ${change}</div>`
+                ).join('');
+                document.getElementById('recent-changes').innerHTML = changesHtml;
+            }
+        }
+
+        // Update connection status
+        function updateConnectionStatus(connected) {
+            const statusEl = document.getElementById('connection-status');
+            if (connected) {
+                statusEl.innerHTML = `
+                    <div class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                    <span class="text-sm">Connected</span>
+                `;
+            } else {
+                statusEl.innerHTML = `
+                    <div class="w-2 h-2 bg-red-500 rounded-full"></div>
+                    <span class="text-sm">Disconnected</span>
+                `;
+            }
+        }
+    </script>
+</body>
+</html>
